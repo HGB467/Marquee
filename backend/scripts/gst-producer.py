@@ -1,5 +1,8 @@
 import sys
+import json
+import threading
 import gi
+
 gi.require_version('Gst', '1.0')
 from gi.repository import Gst, GLib
 
@@ -7,141 +10,83 @@ def main(video_path, ip, rtp_port, rtcp_port, pt, audio_rtp_port, audio_pt):
     Gst.init(None)
 
     pipeline = Gst.Pipeline.new("pipeline")
-    
     src = Gst.ElementFactory.make("filesrc", "src")
     src.set_property("location", video_path)
     
-    decodebin = Gst.ElementFactory.make("decodebin", "decodebin")
+    demux = Gst.ElementFactory.make("matroskademux", "demux")
     
-    # --- Video Branch ---
-    videoconvert = Gst.ElementFactory.make("videoconvert", "videoconvert")
-    x264enc = Gst.ElementFactory.make("x264enc", "enc")
-    Gst.util_set_object_arg(x264enc, "tune", "zerolatency")
-    Gst.util_set_object_arg(x264enc, "speed-preset", "ultrafast")
-    x264enc.set_property("key-int-max", 30)
-    x264enc.set_property("bitrate", 2000)
+    v_queue = Gst.ElementFactory.make("queue", "v_queue")
+    v_parse = Gst.ElementFactory.make("h264parse", "v_parse")
     
-    capsfilter = Gst.ElementFactory.make("capsfilter", "capsfilter")
-    capsfilter.set_property("caps", Gst.Caps.from_string("video/x-h264, profile=constrained-baseline"))
+    v_caps = Gst.ElementFactory.make("capsfilter", "v_caps")
+    caps = Gst.Caps.from_string("video/x-h264, stream-format=byte-stream")
+    v_caps.set_property("caps", caps)
     
-    parse = Gst.ElementFactory.make("h264parse", "parse")
-    parse.set_property("config-interval", 1)
+    v_pay = Gst.ElementFactory.make("rtph264pay", "v_pay")
+    v_pay.set_property("pt", int(pt))
+    v_pay.set_property("ssrc", 1111)
+    v_pay.set_property("config-interval", -1)
+    v_sink = Gst.ElementFactory.make("udpsink", "v_sink")
+    v_sink.set_property("host", ip)
+    v_sink.set_property("port", int(rtp_port))
+    v_sink.set_property("sync", True)
     
-    pay = Gst.ElementFactory.make("rtph264pay", "pay")
-    pay.set_property("pt", int(pt))
-    pay.set_property("ssrc", 1111)
-    pay.set_property("config-interval", 1)
+    a_queue = Gst.ElementFactory.make("queue", "a_queue")
+    a_parse = Gst.ElementFactory.make("opusparse", "a_parse")
+    a_pay = Gst.ElementFactory.make("rtpopuspay", "a_pay")
+    a_pay.set_property("pt", int(audio_pt))
+    a_pay.set_property("ssrc", 2222)
+    a_sink = Gst.ElementFactory.make("udpsink", "a_sink")
+    a_sink.set_property("host", ip)
+    a_sink.set_property("port", int(audio_rtp_port))
+    a_sink.set_property("sync", True)
     
-    queue = Gst.ElementFactory.make("queue", "queue")
-    queue.set_property("max-size-time", 3000000000) # 3s smoothing
-    
-    rtp_sink = Gst.ElementFactory.make("udpsink", "rtp_sink")
-    rtp_sink.set_property("host", ip)
-    rtp_sink.set_property("port", int(rtp_port))
-    rtp_sink.set_property("sync", True)
-    rtp_sink.set_property("async", False)
-    
-    # --- Audio Branch ---
-    audioconvert = Gst.ElementFactory.make("audioconvert", "audioconvert")
-    audioresample = Gst.ElementFactory.make("audioresample", "audioresample")
-    
-    audio_caps = Gst.ElementFactory.make("capsfilter", "audio_caps")
-    audio_caps.set_property("caps", Gst.Caps.from_string("audio/x-raw, rate=48000, channels=2"))
-    
-    opusenc = Gst.ElementFactory.make("opusenc", "opusenc")
-    opusenc.set_property("audio-type", 2049) # Generic audio
-    
-    opuspay = Gst.ElementFactory.make("rtpopuspay", "opuspay")
-    opuspay.set_property("pt", int(audio_pt))
-    opuspay.set_property("ssrc", 2222)
-    
-    audio_queue = Gst.ElementFactory.make("queue", "audio_queue")
-    audio_queue.set_property("max-size-time", 3000000000)
-    
-    audio_sink = Gst.ElementFactory.make("udpsink", "audio_sink")
-    audio_sink.set_property("host", ip)
-    audio_sink.set_property("port", int(audio_rtp_port))
-    audio_sink.set_property("sync", True)
-    audio_sink.set_property("async", False)
-
-    # Add elements to pipeline
-    for e in [src, decodebin, videoconvert, x264enc, capsfilter, parse, queue, pay, rtp_sink]:
+    for e in [src, demux, v_queue, v_parse, v_caps, v_pay, v_sink, a_queue, a_parse, a_pay, a_sink]:
         pipeline.add(e)
         
-    for e in [audioconvert, audioresample, audio_caps, opusenc, opuspay, audio_queue, audio_sink]:
-        pipeline.add(e)
-        
-    src.link(decodebin)
+    src.link(demux)
+    v_queue.link(v_parse)
+    v_parse.link(v_caps)
+    v_caps.link(v_pay)
+    v_pay.link(v_sink)
     
-    def on_autoplug_select(dbin, pad, caps, factory):
-        name = factory.get_name()
-        if name.startswith("v4l2") or name.startswith("nv") or name.startswith("vaapi"):
-            print(f"Skipping incompatible hardware decoder: {name}", flush=True)
-            return 2 # GST_AUTOPLUG_SELECT_SKIP
-        return 0 # GST_AUTOPLUG_SELECT_TRY
-
-    decodebin.connect("autoplug-select", on_autoplug_select)
+    a_queue.link(a_parse)
+    a_parse.link(a_pay)
+    a_pay.link(a_sink)
     
-    def on_pad_added(element, new_pad):
-        caps = new_pad.query_caps(None)
+    def on_pad_added(element, pad):
+        caps = pad.query_caps(None)
         struct = caps.get_structure(0)
         name = struct.get_name()
+        print(f"Demux added pad with caps: {name}", flush=True)
         
-        print(f"Decodebin added pad: {name}", flush=True)
-        if name == "video/x-raw":
-            sink_pad = videoconvert.get_static_pad("sink")
-            if not sink_pad.is_linked():
-                new_pad.link(sink_pad)
-                print("Linked video pad to videoconvert", flush=True)
-        elif name == "audio/x-raw":
-            sink_pad = audioconvert.get_static_pad("sink")
-            if not sink_pad.is_linked():
-                new_pad.link(sink_pad)
-                print("Linked audio pad to audioconvert", flush=True)
-        else:
-            fakesink = Gst.ElementFactory.make("fakesink", None)
-            pipeline.add(fakesink)
-            fakesink.sync_state_with_parent()
-            new_pad.link(fakesink.get_static_pad("sink"))
-            print(f"Linked ignored pad {name} to fakesink", flush=True)
-
-    decodebin.connect("pad-added", on_pad_added)
-    
-    # Link video
-    videoconvert.link(x264enc)
-    x264enc.link(capsfilter)
-    capsfilter.link(parse)
-    parse.link(queue)
-    queue.link(pay)
-    pay.link(rtp_sink)
-    
-    # Link audio
-    audioconvert.link(audioresample)
-    audioresample.link(audio_caps)
-    audio_caps.link(opusenc)
-    opusenc.link(audio_queue)
-    audio_queue.link(opuspay)
-    opuspay.link(audio_sink)
-
-    loop = GLib.MainLoop()
-    
-    # --- IPC Implementation ---
-    import json
-    import threading
+        if name.startswith("video/x-h264"):
+            res = pad.link(v_queue.get_static_pad("sink"))
+            print(f"Linked video pad: {res}", flush=True)
+        elif name.startswith("audio/x-opus"):
+            res = pad.link(a_queue.get_static_pad("sink"))
+            print(f"Linked audio pad: {res}", flush=True)
+            
+    demux.connect("pad-added", on_pad_added)
 
     should_loop = [False]
-
-    def report_progress():
-        success_pos, position = pipeline.query_position(Gst.Format.TIME)
-        success_dur, duration = pipeline.query_duration(Gst.Format.TIME)
-        if success_pos and success_dur:
-            print(json.dumps({
-                "event": "progress", 
-                "position": position / Gst.SECOND, 
-                "duration": duration / Gst.SECOND
-            }), flush=True)
-        return True
+    loop = GLib.MainLoop()
     
+    def report_progress():
+        if pipeline.get_state(0)[1] == Gst.State.PLAYING:
+            success, position = pipeline.query_position(Gst.Format.TIME)
+            success_duration, duration = pipeline.query_duration(Gst.Format.TIME)
+            if success and success_duration:
+                pos_sec = position / Gst.SECOND
+                dur_sec = duration / Gst.SECOND
+                msg = {
+                    "event": "progress",
+                    "position": pos_sec,
+                    "duration": dur_sec
+                }
+                print(json.dumps(msg), flush=True)
+        return True
+
     GLib.timeout_add(1000, report_progress)
 
     def stdin_thread():
@@ -197,7 +142,7 @@ def main(video_path, ip, rtp_port, rtcp_port, pt, audio_rtp_port, audio_pt):
     bus.add_signal_watch()
     bus.connect("message", on_message)
     
-    print(f"Starting transcode pipeline for {video_path}", flush=True)
+    print(f"Starting playback pipeline for {video_path}", flush=True)
     print(f"Video RTP -> {ip}:{rtp_port} | Audio RTP -> {ip}:{audio_rtp_port}", flush=True)
     
     pipeline.set_state(Gst.State.PLAYING)

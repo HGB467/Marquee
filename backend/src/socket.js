@@ -74,7 +74,7 @@ export function initSocket(server) {
     socket.on('playMedia', async ({ roomId, uploadId }, callback) => {
       const room = getRoom(roomId);
       try {
-        const videoPath = `uploads/${uploadId}`;
+        const videoPath = `uploads/${uploadId}.mkv`;
         await room.startMedia(videoPath);
         
         room.removeAllListeners('progress');

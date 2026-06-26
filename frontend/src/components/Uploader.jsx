@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import * as tus from 'tus-js-client';
 
 export default function Uploader({ socket, roomId, onUploadComplete }) {
@@ -18,6 +18,7 @@ export default function Uploader({ socket, roomId, onUploadComplete }) {
       metadata: {
         filename: file.name,
         filetype: file.type,
+        roomId: roomId
       },
       onError: function (error) {
         console.error('Failed because: ' + error);
@@ -30,11 +31,6 @@ export default function Uploader({ socket, roomId, onUploadComplete }) {
       onSuccess: function () {
         setIsUploading(false);
         setUploadProgress(100);
-        
-        if (socket && newUpload.url) {
-          const uploadId = newUpload.url.split('/').pop();
-          onUploadComplete(uploadId);
-        }
       },
     });
 
@@ -42,6 +38,38 @@ export default function Uploader({ socket, roomId, onUploadComplete }) {
     setIsUploading(true);
     newUpload.start();
   };
+
+  const [processingProgress, setProcessingProgress] = useState(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  useEffect(() => {
+    if (!socket) return;
+    
+    const onStart = () => {
+      setIsProcessing(true);
+      setProcessingProgress(0);
+    };
+    const onProgress = ({ progress }) => {
+      setProcessingProgress(progress);
+    };
+    const onComplete = ({ uploadId }) => {
+      setIsProcessing(false);
+      setProcessingProgress(null);
+      setUpload(null);
+      setUploadProgress(0);
+      onUploadComplete(uploadId);
+    };
+
+    socket.on('processingStarted', onStart);
+    socket.on('processingProgress', onProgress);
+    socket.on('processingComplete', onComplete);
+
+    return () => {
+      socket.off('processingStarted', onStart);
+      socket.off('processingProgress', onProgress);
+      socket.off('processingComplete', onComplete);
+    };
+  }, [socket, onUploadComplete]);
 
   const toggleUpload = () => {
     if (!upload) return;
@@ -77,30 +105,32 @@ export default function Uploader({ socket, roomId, onUploadComplete }) {
           </div>
         </div>
 
-        {upload && (
+        {(upload || isProcessing) && (
           <div className="bg-black/30 rounded-2xl p-5 border border-white/5 shadow-inner">
             <div className="flex justify-between items-center mb-4">
               <span className="text-sm font-semibold text-gray-300">
-                {isUploading ? 'Uploading...' : uploadProgress === 100 ? 'Completed' : 'Paused'}
+                {isProcessing ? 'Processing Video...' : isUploading ? 'Uploading...' : uploadProgress === 100 ? 'Processing...' : 'Paused'}
               </span>
-              <button 
-                onClick={toggleUpload}
-                disabled={uploadProgress === 100}
-                className={`px-5 py-2 rounded-xl text-sm font-bold transition-all duration-300 shadow-lg ${
-                  uploadProgress === 100 
-                    ? 'bg-gray-800 text-gray-500 cursor-not-allowed'
-                    : isUploading 
-                      ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 ring-1 ring-yellow-500/50' 
-                      : 'bg-green-500/20 text-green-400 hover:bg-green-500/30 ring-1 ring-green-500/50'
-                }`}
-              >
-                {uploadProgress === 100 ? 'Done' : isUploading ? 'Pause' : 'Resume'}
-              </button>
+              {!isProcessing && (
+                <button 
+                  onClick={toggleUpload}
+                  disabled={uploadProgress === 100}
+                  className={`px-5 py-2 rounded-xl text-sm font-bold transition-all duration-300 shadow-lg ${
+                    uploadProgress === 100 
+                      ? 'bg-gray-800 text-gray-500 cursor-not-allowed'
+                      : isUploading 
+                        ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 ring-1 ring-yellow-500/50' 
+                        : 'bg-green-500/20 text-green-400 hover:bg-green-500/30 ring-1 ring-green-500/50'
+                  }`}
+                >
+                  {uploadProgress === 100 ? 'Wait' : isUploading ? 'Pause' : 'Resume'}
+                </button>
+              )}
             </div>
             <div className="w-full bg-black/50 rounded-full h-3 overflow-hidden border border-white/5">
               <div 
-                className="bg-gradient-to-r from-blue-500 to-purple-500 h-full transition-all duration-300 ease-out shadow-[0_0_10px_rgba(59,130,246,0.5)]" 
-                style={{ width: `${uploadProgress}%` }}
+                className={`h-full transition-all duration-300 ease-out ${isProcessing ? 'bg-gradient-to-r from-purple-500 to-pink-500 shadow-[0_0_10px_rgba(168,85,247,0.5)]' : 'bg-gradient-to-r from-blue-500 to-purple-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]'}`}
+                style={{ width: `${isProcessing ? processingProgress || 0 : uploadProgress}%` }}
               ></div>
             </div>
           </div>
