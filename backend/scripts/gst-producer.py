@@ -16,16 +16,10 @@ def main(video_path, ip, rtp_port, rtcp_port, pt, audio_rtp_port, audio_pt):
     demux = Gst.ElementFactory.make("matroskademux", "demux")
     
     v_queue = Gst.ElementFactory.make("queue", "v_queue")
-    v_parse = Gst.ElementFactory.make("h264parse", "v_parse")
-    
-    v_caps = Gst.ElementFactory.make("capsfilter", "v_caps")
-    caps = Gst.Caps.from_string("video/x-h264, stream-format=byte-stream")
-    v_caps.set_property("caps", caps)
-    
-    v_pay = Gst.ElementFactory.make("rtph264pay", "v_pay")
+    v_pay = Gst.ElementFactory.make("rtpvp8pay", "v_pay")
     v_pay.set_property("pt", int(pt))
     v_pay.set_property("ssrc", 1111)
-    v_pay.set_property("config-interval", -1)
+    v_pay.set_property("picture-id-mode", 2)
     v_sink = Gst.ElementFactory.make("udpsink", "v_sink")
     v_sink.set_property("host", ip)
     v_sink.set_property("port", int(rtp_port))
@@ -41,13 +35,11 @@ def main(video_path, ip, rtp_port, rtcp_port, pt, audio_rtp_port, audio_pt):
     a_sink.set_property("port", int(audio_rtp_port))
     a_sink.set_property("sync", True)
     
-    for e in [src, demux, v_queue, v_parse, v_caps, v_pay, v_sink, a_queue, a_parse, a_pay, a_sink]:
+    for e in [src, demux, v_queue, v_pay, v_sink, a_queue, a_parse, a_pay, a_sink]:
         pipeline.add(e)
         
     src.link(demux)
-    v_queue.link(v_parse)
-    v_parse.link(v_caps)
-    v_caps.link(v_pay)
+    v_queue.link(v_pay)
     v_pay.link(v_sink)
     
     a_queue.link(a_parse)
@@ -60,7 +52,7 @@ def main(video_path, ip, rtp_port, rtcp_port, pt, audio_rtp_port, audio_pt):
         name = struct.get_name()
         print(f"Demux added pad with caps: {name}", flush=True)
         
-        if name.startswith("video/x-h264"):
+        if name.startswith("video/x-vp8"):
             res = pad.link(v_queue.get_static_pad("sink"))
             print(f"Linked video pad: {res}", flush=True)
         elif name.startswith("audio/x-opus"):

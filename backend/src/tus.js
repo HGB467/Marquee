@@ -22,21 +22,23 @@ export function initTus(io) {
     if (!roomId) return;
     
     const inputPath = path.resolve(__dirname, `../uploads/${uploadId}`);
-    const outputPath = path.resolve(__dirname, `../uploads/${uploadId}.mkv`);
+    const outputPath = path.resolve(__dirname, `../uploads/${uploadId}.webm`);
 
     io.to(roomId).emit('processingStarted', { uploadId });
 
     const ffmpeg = spawn('ffmpeg', [
       '-y',
       '-i', inputPath,
-      '-c:v', 'libx264',
-      '-profile:v', 'baseline',
-      '-preset', 'fast',
+      '-c:v', 'libvpx',
+      '-b:v', '2M',
+      '-pix_fmt', 'yuv420p',
+      '-deadline', 'realtime',
+      '-cpu-used', '4',
       '-force_key_frames', 'expr:gte(t,n_forced*1)',
       '-c:a', 'libopus',
       '-b:a', '128k',
       '-ar', '48000',
-      '-f', 'matroska',
+      '-f', 'webm',
       outputPath
     ]);
 

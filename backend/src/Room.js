@@ -24,7 +24,10 @@ export class Room extends EventEmitter {
 
   async createWebRtcTransport() {
     const transport = await this.router.createWebRtcTransport({
-      listenIps: [{ ip: '127.0.0.1', announcedIp: null }],
+      listenIps: [{ 
+        ip: process.env.LISTEN_IP || '0.0.0.0', 
+        announcedIp: process.env.ANNOUNCED_IP || process.env.LISTEN_IP || '127.0.0.1' 
+      }],
       enableUdp: true,
       enableTcp: true,
       preferUdp: true,
@@ -99,7 +102,7 @@ export class Room extends EventEmitter {
     this.cleanupMedia(true);
 
     this.plainTransport = await this.router.createPlainTransport({
-      listenIp: { ip: '127.0.0.1' },
+      listenIp: { ip: process.env.LISTEN_IP || '127.0.0.1' },
       comedia: true,
       rtcpMux: false,
     });
@@ -109,14 +112,9 @@ export class Room extends EventEmitter {
       rtpParameters: {
         codecs: [
           {
-            mimeType: 'video/h264',
+            mimeType: 'video/VP8',
             clockRate: 90000,
             payloadType: 96,
-            parameters: {
-              'packetization-mode': 1,
-              'profile-level-id': '42e01f',
-              'level-asymmetry-allowed': 1,
-            },
           }
         ],
         encodings: [{ ssrc: 1111 }],
@@ -124,7 +122,7 @@ export class Room extends EventEmitter {
     });
 
     this.audioPlainTransport = await this.router.createPlainTransport({
-      listenIp: { ip: '127.0.0.1' },
+      listenIp: { ip: process.env.LISTEN_IP || '127.0.0.1' },
       comedia: true,
       rtcpMux: false,
     });
