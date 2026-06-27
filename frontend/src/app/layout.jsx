@@ -1,5 +1,6 @@
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import ClientLayout from './ClientLayout';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -12,15 +13,17 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "Watch Party",
-  description: "Watch videos together",
+  title: "Marquee",
+  description: "Create a room, add a video, and watch in sync with friends.",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
-        {children}
+        <ClientLayout>
+          {children}
+        </ClientLayout>
       </body>
     </html>
   );

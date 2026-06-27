@@ -2,14 +2,19 @@ import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { EventEmitter } from 'events';
+import { mediasoupConfig } from '../config/mediasoupConfig.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEBUG_MEDIA = process.env.DEBUG_MEDIA === '1';
 
 export class Room extends EventEmitter {
   constructor(id, router) {
     super();
     this.id = id;
     this.router = router;
+    this.hostId = null;
+    this.currentMediaId = null;
+    this.currentMediaTitle = null;
     this.transports = new Map();
     this.consumers = new Map();
 
@@ -24,13 +29,11 @@ export class Room extends EventEmitter {
 
   async createWebRtcTransport() {
     const transport = await this.router.createWebRtcTransport({
+      ...mediasoupConfig.webRtcTransportOptions,
       listenIps: [{ 
-        ip: process.env.LISTEN_IP || '0.0.0.0', 
-        announcedIp: process.env.ANNOUNCED_IP || process.env.LISTEN_IP || '127.0.0.1' 
-      }],
-      enableUdp: true,
-      enableTcp: true,
-      preferUdp: true,
+        ip: process.env.LISTEN_IP || mediasoupConfig.webRtcTransportOptions.listenIps[0].ip, 
+        announcedIp: process.env.ANNOUNCED_IP || mediasoupConfig.webRtcTransportOptions.listenIps[0].announcedIp
+      }]
     });
     this.transports.set(transport.id, transport);
     return transport;
@@ -102,7 +105,7 @@ export class Room extends EventEmitter {
     this.cleanupMedia(true);
 
     this.plainTransport = await this.router.createPlainTransport({
-      listenIp: { ip: process.env.LISTEN_IP || '127.0.0.1' },
+      listenIp: { ip: process.env.LISTEN_IP || mediasoupConfig.webRtcTransportOptions.listenIps[0].ip },
       comedia: true,
       rtcpMux: false,
     });
@@ -122,7 +125,7 @@ export class Room extends EventEmitter {
     });
 
     this.audioPlainTransport = await this.router.createPlainTransport({
-      listenIp: { ip: process.env.LISTEN_IP || '127.0.0.1' },
+      listenIp: { ip: process.env.LISTEN_IP || mediasoupConfig.webRtcTransportOptions.listenIps[0].ip },
       comedia: true,
       rtcpMux: false,
     });
@@ -147,10 +150,13 @@ export class Room extends EventEmitter {
     const rtcpPort = this.plainTransport.rtcpTuple.localPort;
     const audioRtpPort = this.audioPlainTransport.tuple.localPort;
 
-    const scriptPath = path.resolve(__dirname, '../scripts/gst-producer.py');
-    const absoluteVideoPath = path.resolve(__dirname, '../', videoPath);
+    const scriptName = process.env.LIVE_TRANSCODE === '1' ? 'gst-live-producer.py' : 'gst-producer.py';
+    const scriptPath = path.resolve(__dirname, `../../scripts/${scriptName}`);
+    const absoluteVideoPath = path.resolve(__dirname, '../../', videoPath);
 
-    console.log(`Spawning GST python script: python3 ${scriptPath} ${absoluteVideoPath} ${ip} RTP:${rtpPort} AudioRTP:${audioRtpPort}`);
+    if (DEBUG_MEDIA) {
+      console.log(`Starting media pipeline with ${scriptName}`);
+    }
 
     const currentProcess = spawn('python3', [
       scriptPath,
@@ -164,6 +170,7 @@ export class Room extends EventEmitter {
     ]);
 
     this.gstProcess = currentProcess;
+    let stderrTail = '';
 
     currentProcess.stdout.on('data', (data) => {
       const lines = data.toString().split('\n');
@@ -175,30 +182,29 @@ export class Room extends EventEmitter {
             this.emit('progress', msg);
           }
         } catch (e) {
-          console.log(`gst stdout: ${line}`);
+          if (DEBUG_MEDIA) console.log(`gst stdout: ${line}`);
         }
       }
     });
 
-    currentProcess.stderr.on('data', (data) => console.error(`gst stderr: ${data}`));
-    currentProcess.on('close', (code) => {
-      console.log(`gst process exited with code ${code}`);
+    currentProcess.stderr.on('data', (data) => {
+      stderrTail = `${stderrTail}${data}`.slice(-4000);
+      if (DEBUG_MEDIA) console.error(`gst stderr: ${data}`);
+    });
+
+    currentProcess.on('close', (code, signal) => {
       if (this.gstProcess === currentProcess) {
+        if ((code !== null && code !== 0) || signal) {
+          console.error(
+            `Media pipeline exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`})${
+              stderrTail ? `: ${stderrTail.trim()}` : ''
+            }`
+          );
+        }
         this.cleanupMedia();
         this.emit('ended');
       }
     });
-
-    this.statsInterval = setInterval(async () => {
-      try {
-        if (this.videoProducer && !this.videoProducer.closed && this.plainTransport && !this.plainTransport.closed) {
-          const stats = await this.videoProducer.getStats();
-          if (stats && stats.length > 0) {
-            console.log(`Producer stats: ${stats[0].packetCount} packets, ${stats[0].byteCount} bytes`);
-          }
-        }
-      } catch (e) {}
-    }, 2000);
   }
 
   pause() {

@@ -15,10 +15,17 @@
   "dependencies": {
     "@tus/file-store": "^2.1.0",
     "@tus/server": "^2.4.1",
+    "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.5.2",
+    "helmet": "^8.2.0",
+    "jsonwebtoken": "^9.0.3",
     "mediasoup": "^3.20.10",
+    "mongoose": "^9.7.3",
+    "node-cron": "^4.5.0",
     "socket.io": "^4.8.3"
   }
 }
